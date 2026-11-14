@@ -4,7 +4,7 @@
     <OutputType>Exe</OutputType>
     <RuntimeIdentifier>ios-arm64</RuntimeIdentifier>
     <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
-    <ApplicationId>com.wogios.app</ApplicationId>
+    <ApplicationId>com.wogios.ios</ApplicationId>
     <ApplicationTitle>WarOfGenesis</ApplicationTitle>
     <ApplicationDisplayVersion>1.1.6</ApplicationDisplayVersion>
     <ApplicationVersion>1</ApplicationVersion>
