@@ -80,6 +80,8 @@ jobs:
           fi
           if [ ! -f "$APP/Assets.car" ]; then
             echo "Assets.car missing -> running actool"
+            # actool 이 시뮬레이터 런타임 에러를 내도 아이콘 PNG 는 만들어지므로 종료코드로 죽지 않게 하고 결과물로 판단한다.
+            set +e
             xcrun actool WogiOS/Assets.xcassets \
               --compile "$APP" \
               --platform iphoneos \
@@ -88,7 +90,11 @@ jobs:
               --target-device iphone --target-device ipad \
               --output-partial-info-plist /tmp/actool-partial.plist \
               --output-format human-readable-text
-            /usr/libexec/PlistBuddy -c "Merge /tmp/actool-partial.plist" "$APP/Info.plist"
+            echo "actool exit code: $?"
+            set -e
+            if [ -f /tmp/actool-partial.plist ]; then
+              /usr/libexec/PlistBuddy -c "Merge /tmp/actool-partial.plist" "$APP/Info.plist"
+            fi
           fi
           ls -la "$APP" | grep -E "Assets.car|AppIcon" || { echo "ICON MISSING"; exit 1; }
           /usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$APP/Info.plist" || true
