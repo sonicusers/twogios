@@ -20,7 +20,7 @@ jobs:
           dotnet --version
           dotnet workload search version --take 15 | tee sets.txt
           VERS=$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?' sets.txt | awk '!s[$0]++')
-          BUILD="dotnet build WogiOS/WogiOS.csproj -c Release -p:EnableCodeSigning=false -p:CodesignRequireProvisioningProfile=false -p:ArchiveOnBuild=false"
+          BUILD="dotnet build WogiOS/WogiOS.csproj -c Release -p:EnableCodeSigning=false -p:CodesignRequireProvisioningProfile=false -p:ArchiveOnBuild=false -nodeReuse:false -p:UseSharedCompilation=false"
           OK=0
           for V in $VERS; do
             echo "=== workload set $V"
@@ -34,6 +34,11 @@ jobs:
             echo "needs Xcode $NEED"
             if [ -d "/Applications/Xcode_$NEED.app" ]; then
               sudo xcode-select -s "/Applications/Xcode_$NEED.app"
+              export DEVELOPER_DIR="/Applications/Xcode_$NEED.app/Contents/Developer"
+              echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+              dotnet build-server shutdown || true
+              rm -rf WogiOS/obj WogiOS/bin
+              xcrun --find clang
               if $BUILD > build.log 2>&1; then OK=1; break; fi
               echo "build failed with matching Xcode"; break
             fi
