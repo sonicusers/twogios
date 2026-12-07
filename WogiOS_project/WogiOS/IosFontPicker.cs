@@ -120,14 +120,73 @@ public static class IosFontPicker
         var alert = UIAlertController.Create("글꼴", now + "\n한글 · 영문 · 숫자가 모두 들어 있는 글꼴 파일만 쓸 수 있습니다.", UIAlertControllerStyle.Alert);
 
         alert.AddAction(UIAlertAction.Create("파일 앱에서 불러오기 (ttf · otf)", UIAlertActionStyle.Default, _ => ImportFromFiles(finish)));
-        foreach (var (name, path) in SavedFonts())
+        var saved = SavedFonts();
+        foreach (var (name, path) in saved)
         {
             string n = name, p = path;
             alert.AddAction(UIAlertAction.Create((n == current ? "✓ " : "") + n, UIAlertActionStyle.Default, _ => UseSaved(p, finish)));
         }
+        if (saved.Count > 0)
+            alert.AddAction(UIAlertAction.Create("저장한 글꼴 지우기…", UIAlertActionStyle.Default, _ => ShowDelete(current, finish)));
         alert.AddAction(UIAlertAction.Create("기본 글꼴로 되돌리기", UIAlertActionStyle.Default, _ => finish("")));
         alert.AddAction(UIAlertAction.Create("취소", UIAlertActionStyle.Cancel, _ => finish(null)));
         top.PresentViewController(alert, true, null);
+    }
+
+    // 불러와 둔 글꼴 파일을 앱에서 지운다 (앱 폴더는 파일 앱에 보이지 않으므로 여기서 지운다)
+    static void ShowDelete(string current, Action<string> finish)
+    {
+        UIViewController top = BugReportBridge.TopController();
+        if (top == null) { finish(null); return; }
+        var alert = UIAlertController.Create("저장한 글꼴 지우기", "고른 글꼴 파일을 앱에서 지웁니다.", UIAlertControllerStyle.Alert);
+        foreach (var (name, _) in SavedFonts())
+        {
+            string n = name;
+            alert.AddAction(UIAlertAction.Create(n, UIAlertActionStyle.Destructive, _ => ConfirmDelete(n, current, finish)));
+        }
+        alert.AddAction(UIAlertAction.Create("뒤로", UIAlertActionStyle.Cancel, _ => ShowMenu(current, finish)));
+        top.PresentViewController(alert, true, null);
+    }
+
+    // 지우기 전에 한 번 더 묻는다
+    static void ConfirmDelete(string name, string current, Action<string> finish)
+    {
+        UIViewController top = BugReportBridge.TopController();
+        if (top == null) { finish(null); return; }
+        string msg = "「" + name + "」 글꼴 파일을 앱에서 지웁니다."
+            + (name == current ? "\n지금 쓰는 글꼴이라 기본 글꼴로 돌아갑니다." : "");
+        var alert = UIAlertController.Create("글꼴을 지울까요?", msg, UIAlertControllerStyle.Alert);
+        alert.AddAction(UIAlertAction.Create("지우기", UIAlertActionStyle.Destructive, _ =>
+        {
+            DeleteFamily(name);
+            if (name == current) { finish(""); return; }   // 쓰던 글꼴을 지웠으면 기본 글꼴로
+            ShowMenu(current, finish);
+        }));
+        alert.AddAction(UIAlertAction.Create("취소", UIAlertActionStyle.Cancel, _ => ShowDelete(current, finish)));
+        top.PresentViewController(alert, true, null);
+    }
+
+    static void DeleteFamily(string name)
+    {
+        try
+        {
+            var hits = new List<string>();
+            if (Directory.Exists(FontDir))
+            {
+                foreach (string f in Directory.EnumerateFiles(FontDir).Where(IsFontFile))
+                {
+                    using SKTypeface tf = SKTypeface.FromFile(f, 0);
+                    if (tf != null && tf.FamilyName == name) hits.Add(f);
+                }
+            }
+            foreach (string f in hits)
+            {
+                Unregister(f);
+                try { File.Delete(f); } catch (Exception) { }
+            }
+            Host.Log("font: deleted '" + name + "' (" + hits.Count + " file)");
+        }
+        catch (Exception ex) { Host.Log("font: delete failed " + ex.Message); }
     }
 
     static List<(string Name, string Path)> SavedFonts()
