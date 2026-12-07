@@ -32,17 +32,30 @@ jobs:
             NEED=$(grep -oE 'requires Xcode [0-9]+\.[0-9]+' build.log | head -1 | grep -oE '[0-9]+\.[0-9]+' || true)
             if [ -z "$NEED" ]; then echo "real build error"; break; fi
             echo "needs Xcode $NEED"
-            if [ -d "/Applications/Xcode_$NEED.app" ]; then
-              sudo xcode-select -s "/Applications/Xcode_$NEED.app"
-              export DEVELOPER_DIR="/Applications/Xcode_$NEED.app/Contents/Developer"
+            # Xcode_26.0.app 은 Xcode_26.0.1.app 의 심볼릭 링크일 수 있다.
+            # 링크 경로 그대로 쓰면 xcodebuild -find 가 실패하므로 실제 경로(realpath)를 쓴다.
+            XC=$(ls -d /Applications/Xcode_${NEED}*.app 2>/dev/null | sort -V | tail -1 || true)
+            if [ -n "$XC" ]; then
+              XC=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$XC")
+              echo "using Xcode: $XC"
+              sudo xcode-select -s "$XC"
+              export DEVELOPER_DIR="$XC/Contents/Developer"
+              export MD_APPLE_SDK_ROOT="$XC"
               echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+              echo "MD_APPLE_SDK_ROOT=$MD_APPLE_SDK_ROOT" >> "$GITHUB_ENV"
+              sudo xcodebuild -license accept || true
+              sudo xcodebuild -runFirstLaunch || true
               dotnet build-server shutdown || true
               rm -rf WogiOS/obj WogiOS/bin
+              xcodebuild -version
               xcrun --find clang
+              xcrun --find clang++
+              xcrun --sdk macosx --find clang++
               if $BUILD > build.log 2>&1; then OK=1; break; fi
               echo "build failed with matching Xcode"; break
             fi
           done
+          grep -E "error" build.log | sort -u | head -30 || true
           tail -n 80 build.log
           [ "$OK" = 1 ]
 
