@@ -17,12 +17,16 @@ namespace WogiOS;
 //   · 작은 말풍선(전투 중 얼굴 초상이 붙은 대화 등) → BubbleFactor 배
 // 메뉴·저장 목록 같은 다른 화면은 TalkBox 를 쓰지 않으므로 그대로다.
 //
+// 글씨를 키우면 줄 사이가 붙어 보이므로, 아래 큰 대화창(Box)만 줄 간격도 함께 넓힌다.
+// 게임은 DrawTalkLines 안에서 줄 위치를 「(줄 번호 × 16 − 올림량) × 창.Scale」 로 정한다. 이 16 을 「TalkTextScale.LinePx(...)」 로,
+// 올리는 중 움직임(ScrollPx, 0~16)은 「TalkTextScale.Scroll(...)」 로 바꿔서, 한 줄 올리는 거리와 줄 간격이 어긋나지 않게 한다.
+// 줄 간격은 큰 대화창(600) 에만 적용한다 — 카드(609)는 열 줄이 틀 안에 빠듯하게 들어가고, 띠(603)는 한 줄이라 그대로 둔다.
+//
 // 배율은 앱 쪽 TalkTextScale 에 있어서, 숫자를 고쳐 다시 빌드하면 이미 패치된 게임 파일에도 바로 반영된다.
 // 여러 번 실행해도 안전하다(이미 바뀌어 있으면 아무것도 하지 않는다).
 public static class TalkTextScale
 {
-    // 큰 대화창 글씨 배율 (1.0 = 원본). 줄 간격이 게임 안에서 16px 로 고정이라 1.3 을 넘기면 줄이 붙는다.
-    // (1.5 로 쓰면 글자 높이 18px 가 16px 줄 간격 안에 들어가야 해서 줄끼리 닿아 보일 수 있다)
+    // 큰 대화창 글씨 배율 (1.0 = 원본).
     public const double BoxFactor = 1.35;
 
     // 작은 말풍선 글씨 배율 (1.0 = 원본). 말풍선은 「설정 > 전투 말풍선 크기」 로도 조절된다.
@@ -31,8 +35,24 @@ public static class TalkTextScale
     // 원본 게임이 쓰는 기본 크기
     public const double BaseSize = 12.0;
 
+    // 큰 대화창(600) 줄 간격(픽셀). 원본은 16. 글씨를 1.35 배로 키운 높이(약 19px)에 맞춰 20 으로 둔다.
+    // 4 줄이 상자(높이 100) 안에 들어가려면 21 이하여야 한다. 더 띄우려면 이 숫자만 키우면 된다.
+    public const int BoxLinePx = 20;
+
+    // 원본 게임의 줄 간격(DrawTalkLines 안에 16 으로 박혀 있다)
+    public const int GameLinePx = 16;
+
     // 패치된 게임 코드가 부른다 (public 이어야 한다)
     public static double Base(bool bigBox) => BaseSize * (bigBox ? BoxFactor : BubbleFactor);
+
+    static bool PlainBox(bool isBox, bool isBand, bool isCard) => isBox && !isBand && !isCard;
+
+    // 줄 간격
+    public static int LinePx(bool isBox, bool isBand, bool isCard) => PlainBox(isBox, isBand, isCard) ? BoxLinePx : GameLinePx;
+
+    // 줄 올리는 중 움직임(0~16)을 줄 간격에 맞춰 늘린다 — 한 줄 올림이 끝나는 자리가 다음 줄 자리와 같아진다
+    public static int Scroll(int scrollPx, bool isBox, bool isBand, bool isCard) =>
+        PlainBox(isBox, isBand, isCard) ? scrollPx * BoxLinePx / GameLinePx : scrollPx;
 }
 
 internal static class TalkTextScaleHook
@@ -68,8 +88,13 @@ internal static class TalkTextScaleHook
             var scaleType = new TypeReference("WogiOS", "TalkTextScale", module, hostRef);
             var baseRef = new MethodReference("Base", module.TypeSystem.Double, scaleType) { HasThis = false };
             baseRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Boolean));
+            var lineRef = new MethodReference("LinePx", module.TypeSystem.Int32, scaleType) { HasThis = false };
+            for (int k = 0; k < 3; k++) lineRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Boolean));
+            var scrollRef = new MethodReference("Scroll", module.TypeSystem.Int32, scaleType) { HasThis = false };
+            scrollRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+            for (int k = 0; k < 3; k++) scrollRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Boolean));
 
-            int changed = 0, already = 0;
+            int changed = 0, already = 0, lineChanged = 0;
             foreach (string name in new[] { "EnsureTalkLayout", "DrawTalkLines" })
             {
                 MethodDefinition m = talk.Methods.FirstOrDefault(x => x.Name == name && x.HasBody);
@@ -81,43 +106,24 @@ internal static class TalkTextScaleHook
                 var il = m.Body.GetILProcessor();
                 var ins = m.Body.Instructions;
 
-                if (ins.Any(x => x.OpCode == OpCodes.Call && x.Operand is MethodReference mr
-                                 && mr.Name == "Base" && mr.DeclaringType.Name == "TalkTextScale"))
-                { already++; continue; }
+                // 1) 글씨 크기 (12.0 → Base(...))
+                if (HasCall(ins, "Base")) already++;
+                else if (PatchFontSize(il, ins, isBox, isBand, isCard, baseRef)) changed++;
 
-                for (int i = 0; i + 3 < ins.Count; i++)
+                // 2) 줄 간격 (16 → LinePx(...)) — 줄을 그리는 DrawTalkLines 에만
+                if (name == "DrawTalkLines")
                 {
-                    // 「ldc.r8 12.0 · ldarg · ldfld Scale · mul」 모양만 찾는다 (다른 12.0 은 건드리지 않는다)
-                    if (ins[i].OpCode != OpCodes.Ldc_R8 || !(ins[i].Operand is double v)) continue;
-                    if (Math.Abs(v - TalkTextScale.BaseSize) > 1e-9) continue;
-                    if (!(ins[i + 2].Operand is FieldReference fr) || fr.Name != "Scale") continue;
-                    if (ins[i + 3].OpCode != OpCodes.Mul) continue;
-
-                    // 12.0 을 「Base(창.IsBox || 창.IsBand || 창.IsCard)」 로 바꾼다.
-                    // 원래 명령을 첫 줄(ldarg.1)로 재사용해서, 거기로 건너뛰던 분기가 그대로 맞는다.
-                    Instruction first = ins[i];
-                    first.OpCode = OpCodes.Ldarg_1;
-                    first.Operand = null;
-
-                    Instruction cur = first;
-                    void Add(Instruction x) { il.InsertAfter(cur, x); cur = x; }
-                    Add(il.Create(OpCodes.Callvirt, isBox));
-                    Add(il.Create(OpCodes.Ldarg_1));
-                    Add(il.Create(OpCodes.Callvirt, isBand));
-                    Add(il.Create(OpCodes.Or));
-                    Add(il.Create(OpCodes.Ldarg_1));
-                    Add(il.Create(OpCodes.Callvirt, isCard));
-                    Add(il.Create(OpCodes.Or));
-                    Add(il.Create(OpCodes.Call, baseRef));
-                    changed++;
-                    break;   // 메서드마다 한 곳
+                    if (HasCall(ins, "LinePx")) already++;
+                    else if (PatchLineSpacing(il, ins, isBox, isBand, isCard, lineRef, scrollRef)) lineChanged++;
+                    else log("talk scale hook: line spacing pattern not found (game version changed? skipped)");
                 }
             }
 
-            if (changed > 0)
+            if (changed > 0 || lineChanged > 0)
             {
                 asm.Write();
-                log("talk scale hook: applied (box x" + TalkTextScale.BoxFactor + ", bubble x" + TalkTextScale.BubbleFactor + ", sites " + changed + ")");
+                log("talk scale hook: applied (box x" + TalkTextScale.BoxFactor + ", bubble x" + TalkTextScale.BubbleFactor
+                    + ", box line " + TalkTextScale.BoxLinePx + "px, font sites " + changed + ", line sites " + lineChanged + ")");
             }
             else if (already > 0) log("talk scale hook: already applied");
             else log("talk scale hook: pattern not found (game version changed? skipped)");
@@ -127,5 +133,93 @@ internal static class TalkTextScaleHook
             // 실패해도 원래 상태 그대로 둔다
             log("talk scale hook FAILED (game stays unpatched here): " + ex);
         }
+    }
+
+    static bool HasCall(Mono.Collections.Generic.Collection<Instruction> ins, string method) =>
+        ins.Any(x => x.OpCode == OpCodes.Call && x.Operand is MethodReference mr
+                     && mr.Name == method && mr.DeclaringType.Name == "TalkTextScale");
+
+    // 「ldc.r8 12.0 · ldarg · ldfld Scale · mul」 모양의 12.0 을 「Base(창.IsBox || 창.IsBand || 창.IsCard)」 로 바꾼다.
+    // 원래 명령을 첫 줄(ldarg.1)로 재사용해서, 거기로 건너뛰던 분기가 그대로 맞는다. 메서드마다 한 곳.
+    static bool PatchFontSize(ILProcessor il, Mono.Collections.Generic.Collection<Instruction> ins,
+                              MethodDefinition isBox, MethodDefinition isBand, MethodDefinition isCard, MethodReference baseRef)
+    {
+        for (int i = 0; i + 3 < ins.Count; i++)
+        {
+            if (ins[i].OpCode != OpCodes.Ldc_R8 || !(ins[i].Operand is double v)) continue;
+            if (Math.Abs(v - TalkTextScale.BaseSize) > 1e-9) continue;
+            if (!(ins[i + 2].Operand is FieldReference fr) || fr.Name != "Scale") continue;
+            if (ins[i + 3].OpCode != OpCodes.Mul) continue;
+
+            Instruction first = ins[i];
+            first.OpCode = OpCodes.Ldarg_1;
+            first.Operand = null;
+
+            Instruction cur = first;
+            void Add(Instruction x) { il.InsertAfter(cur, x); cur = x; }
+            Add(il.Create(OpCodes.Callvirt, isBox));
+            Add(il.Create(OpCodes.Ldarg_1));
+            Add(il.Create(OpCodes.Callvirt, isBand));
+            Add(il.Create(OpCodes.Or));
+            Add(il.Create(OpCodes.Ldarg_1));
+            Add(il.Create(OpCodes.Callvirt, isCard));
+            Add(il.Create(OpCodes.Or));
+            Add(il.Create(OpCodes.Call, baseRef));
+            return true;
+        }
+        return false;
+    }
+
+    static bool IsInt(Instruction x, int value)
+    {
+        if (x.OpCode == OpCodes.Ldc_I4_S) return x.Operand is sbyte sb && sb == value;
+        if (x.OpCode == OpCodes.Ldc_I4) return x.Operand is int n && n == value;
+        return false;
+    }
+
+    // DrawTalkLines 안의 「줄 번호 × 16 − ScrollPx」 를 찾아
+    //   16      → LinePx(창.IsBox, 창.IsBand, 창.IsCard)
+    //   ScrollPx → Scroll(ScrollPx, 창.IsBox, 창.IsBand, 창.IsCard)
+    // 로 바꾼다. 「ScrollPx >= 8 이면 맨 윗줄을 지운다」 같은 다른 ScrollPx 는 건드리지 않는다(바로 뒤에 sub 가 오는 것만).
+    static bool PatchLineSpacing(ILProcessor il, Mono.Collections.Generic.Collection<Instruction> ins,
+                                 MethodDefinition isBox, MethodDefinition isBand, MethodDefinition isCard,
+                                 MethodReference lineRef, MethodReference scrollRef)
+    {
+        for (int i = 0; i + 1 < ins.Count; i++)
+        {
+            if (!IsInt(ins[i], TalkTextScale.GameLinePx) || ins[i + 1].OpCode != OpCodes.Mul) continue;
+
+            int s = -1;
+            for (int k = i + 2; k < Math.Min(ins.Count - 1, i + 6); k++)
+                if (ins[k].OpCode == OpCodes.Ldfld && ins[k].Operand is FieldReference f && f.Name == "ScrollPx") { s = k; break; }
+            if (s < 0 || ins[s + 1].OpCode != OpCodes.Sub) continue;
+
+            Instruction cur = null;
+            void Add(Instruction x) { il.InsertAfter(cur, x); cur = x; }
+
+            // 뒤쪽(ScrollPx)을 먼저 고쳐야 앞쪽 위치가 밀리지 않는다
+            cur = ins[s];
+            Add(il.Create(OpCodes.Ldarg_1));
+            Add(il.Create(OpCodes.Callvirt, isBox));
+            Add(il.Create(OpCodes.Ldarg_1));
+            Add(il.Create(OpCodes.Callvirt, isBand));
+            Add(il.Create(OpCodes.Ldarg_1));
+            Add(il.Create(OpCodes.Callvirt, isCard));
+            Add(il.Create(OpCodes.Call, scrollRef));
+
+            // 16 → LinePx(...) : 원래 명령을 첫 줄(ldarg.1)로 재사용해서 분기 대상이 그대로 맞는다
+            Instruction first = ins[i];
+            first.OpCode = OpCodes.Ldarg_1;
+            first.Operand = null;
+            cur = first;
+            Add(il.Create(OpCodes.Callvirt, isBox));
+            Add(il.Create(OpCodes.Ldarg_1));
+            Add(il.Create(OpCodes.Callvirt, isBand));
+            Add(il.Create(OpCodes.Ldarg_1));
+            Add(il.Create(OpCodes.Callvirt, isCard));
+            Add(il.Create(OpCodes.Call, lineRef));
+            return true;
+        }
+        return false;
     }
 }
