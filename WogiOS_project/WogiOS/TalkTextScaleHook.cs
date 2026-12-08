@@ -23,10 +23,10 @@ public static class TalkTextScale
 {
     // 큰 대화창 글씨 배율 (1.0 = 원본). 줄 간격이 게임 안에서 16px 로 고정이라 1.3 을 넘기면 줄이 붙는다.
     // (1.5 로 쓰면 글자 높이 18px 가 16px 줄 간격 안에 들어가야 해서 줄끼리 닿아 보일 수 있다)
-    public const double BoxFactor = 1.5;
+    public const double BoxFactor = 1.35;
 
     // 작은 말풍선 글씨 배율 (1.0 = 원본). 말풍선은 「설정 > 전투 말풍선 크기」 로도 조절된다.
-    public const double BubbleFactor = 1.25;
+    public const double BubbleFactor = 1.2;
 
     // 원본 게임이 쓰는 기본 크기
     public const double BaseSize = 12.0;
