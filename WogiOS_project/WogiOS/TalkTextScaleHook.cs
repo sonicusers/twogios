@@ -106,14 +106,20 @@ internal static class TalkTextScaleHook
                 var il = m.Body.GetILProcessor();
                 var ins = m.Body.Instructions;
 
+                // 명령을 끼워 넣으면 거리가 늘어나므로, 짧은 분기(br.s 등)를 먼저 긴 분기로 바꿔 둔다.
+                // (안 그러면 Cecil 이 거리를 1바이트로 잘라 써서 「Invalid instruction target」 VerificationException 이 난다)
+                bool needFont = !HasCall(ins, "Base");
+                bool needLine = name == "DrawTalkLines" && !HasCall(ins, "LinePx");
+                if (needFont || needLine) ExpandShortBranches(ins);
+
                 // 1) 글씨 크기 (12.0 → Base(...))
-                if (HasCall(ins, "Base")) already++;
+                if (!needFont) already++;
                 else if (PatchFontSize(il, ins, isBox, isBand, isCard, baseRef)) changed++;
 
                 // 2) 줄 간격 (16 → LinePx(...)) — 줄을 그리는 DrawTalkLines 에만
                 if (name == "DrawTalkLines")
                 {
-                    if (HasCall(ins, "LinePx")) already++;
+                    if (!needLine) already++;
                     else if (PatchLineSpacing(il, ins, isBox, isBand, isCard, lineRef, scrollRef)) lineChanged++;
                     else log("talk scale hook: line spacing pattern not found (game version changed? skipped)");
                 }
@@ -132,6 +138,31 @@ internal static class TalkTextScaleHook
         {
             // 실패해도 원래 상태 그대로 둔다
             log("talk scale hook FAILED (game stays unpatched here): " + ex);
+        }
+    }
+
+    // 짧은 분기(1바이트 거리) → 긴 분기(4바이트 거리). 의미는 같고, 명령을 끼워 넣어도 거리가 넘치지 않는다.
+    static void ExpandShortBranches(Mono.Collections.Generic.Collection<Instruction> ins)
+    {
+        foreach (Instruction x in ins)
+        {
+            OpCode lng;
+            if (x.OpCode == OpCodes.Br_S) lng = OpCodes.Br;
+            else if (x.OpCode == OpCodes.Brfalse_S) lng = OpCodes.Brfalse;
+            else if (x.OpCode == OpCodes.Brtrue_S) lng = OpCodes.Brtrue;
+            else if (x.OpCode == OpCodes.Beq_S) lng = OpCodes.Beq;
+            else if (x.OpCode == OpCodes.Bge_S) lng = OpCodes.Bge;
+            else if (x.OpCode == OpCodes.Bgt_S) lng = OpCodes.Bgt;
+            else if (x.OpCode == OpCodes.Ble_S) lng = OpCodes.Ble;
+            else if (x.OpCode == OpCodes.Blt_S) lng = OpCodes.Blt;
+            else if (x.OpCode == OpCodes.Bne_Un_S) lng = OpCodes.Bne_Un;
+            else if (x.OpCode == OpCodes.Bge_Un_S) lng = OpCodes.Bge_Un;
+            else if (x.OpCode == OpCodes.Bgt_Un_S) lng = OpCodes.Bgt_Un;
+            else if (x.OpCode == OpCodes.Ble_Un_S) lng = OpCodes.Ble_Un;
+            else if (x.OpCode == OpCodes.Blt_Un_S) lng = OpCodes.Blt_Un;
+            else if (x.OpCode == OpCodes.Leave_S) lng = OpCodes.Leave;
+            else continue;
+            x.OpCode = lng;
         }
     }
 

@@ -20,7 +20,8 @@ namespace WogiOS;
 internal static class CapHook
 {
     // 옛 방식(흰 알약 + 어두운 알약 겹치기)으로 이미 패치된 patched 폴더를 한 번 비우기 위한 표식
-    const string Stamp = "caphook-ring-image-1";
+    // (-2: 대사창 TalkTextScaleHook 이 짧은 분기를 깨뜨려 만든 patched 폴더도 한 번 다시 만들게 한다)
+    const string Stamp = "caphook-ring-image-2";
 
     const int RingColor = unchecked((int)0xF0F0F0F4);   // Hi 화면을 안 쓸 때의 StrokeRound 윤곽선 색
 
