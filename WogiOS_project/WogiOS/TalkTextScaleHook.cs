@@ -46,8 +46,10 @@ internal static class TalkTextScaleHook
             ModuleDefinition module = asm.MainModule;
 
             TypeDefinition talk = module.GetTypes().FirstOrDefault(t => t.FullName == "DuelDx.TalkBox");
-            TypeDefinition window = module.GetTypes().FirstOrDefault(t => t.FullName == "TalkWindow");
-            if (talk == null || window == null) { log("talk scale hook: TalkBox / TalkWindow not found (skipped)"); return; }
+            // TalkWindow 는 TalkBox 안에 들어 있는 형식이라 전체 이름이 「DuelDx.TalkBox/TalkWindow」 다
+            TypeDefinition window = talk?.NestedTypes.FirstOrDefault(t => t.Name == "TalkWindow")
+                                    ?? module.GetTypes().FirstOrDefault(t => t.Name == "TalkWindow");
+            if (talk == null || window == null) { log("talk scale hook: TalkBox " + (talk == null ? "missing" : "ok") + ", TalkWindow " + (window == null ? "missing" : "ok") + " (skipped)"); return; }
 
             MethodDefinition isBox = window.Methods.FirstOrDefault(x => x.Name == "get_IsBox");
             MethodDefinition isBand = window.Methods.FirstOrDefault(x => x.Name == "get_IsBand");
