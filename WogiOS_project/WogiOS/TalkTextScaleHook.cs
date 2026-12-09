@@ -34,11 +34,11 @@ public static class TalkTextScale
     public const double BoxFactor = 1.35;
 
     // 작은 말풍선 글씨 배율 (1.0 = 원본). 말풍선은 「설정 > 전투 말풍선 크기」 로도 조절된다.
-    public const double BubbleFactor = 1.2;
+    public const double BubbleFactor = 1.1;
 
     // 큰 대화창 이름표(캐릭터 이름) 글씨 배율 (1.0 = 원본). 이름표 틀은 높이 25px · 폭 약 122px 로 고정이라
     // 1.7 을 넘기면 틀 밖으로 나갈 수 있다.
-    public const double NameFactor = 1.2;
+    public const double NameFactor = 1.1;
 
     // 원본 게임이 쓰는 기본 크기
     public const double BaseSize = 12.0;
