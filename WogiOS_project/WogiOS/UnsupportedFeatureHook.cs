@@ -31,8 +31,16 @@ internal static class UnsupportedFeatureHook
             using var asm = AssemblyDefinition.ReadAssembly(gameDllPath, new ReaderParameters { ReadWrite = true });
             ModuleDefinition module = asm.MainModule;
 
+            // 매 프레임 그리기를 감싸는 DeviceLoss.Guard 는 안내 창으로 막으면 안 된다 (먼저 처리)
+            bool guardFixed = FixDeviceLossGuard(module, log);
+
             HashSet<string> missing = FindMissingTypes(module, log);
-            if (missing.Count == 0) { log("unsupported hook: no missing types"); return; }
+            if (missing.Count == 0)
+            {
+                if (guardFixed) asm.Write();
+                log("unsupported hook: no missing types");
+                return;
+            }
 
             // 앱 본체 어셈블리를 참조로 추가 (BinkHook · NotesHook 과 같은 길)
             var self = typeof(UnsupportedFeatureHook).Assembly.GetName();
@@ -68,7 +76,7 @@ internal static class UnsupportedFeatureHook
                 }
             }
 
-            if (stubbed > 0 || fieldsRemoved > 0)
+            if (guardFixed || stubbed > 0 || fieldsRemoved > 0)
             {
                 asm.Write();
                 log("unsupported hook: applied (methods " + stubbed + ", fields " + fieldsRemoved + ", types: " + string.Join(", ", missing.OrderBy(x => x)) + ")");
@@ -80,6 +88,36 @@ internal static class UnsupportedFeatureHook
             // 실패해도 원래 상태 그대로 둔다
             log("unsupported hook FAILED (game stays unpatched here): " + ex);
         }
+    }
+
+    // ---- DeviceLoss.Guard ----------------------------------------------------------------------
+
+    // v1.1.35 의 DeviceLoss.Guard(Action) 은 화면 그리기를 try/catch 로 감싸서 실행한다.
+    // catch 형식(SharpGenException)이 WogShim 에 없어 몸통이 통째로 안내 창으로 바뀌면
+    // 그리기가 한 번도 실행되지 않는다(검은 화면 + 「지원하지 않는 기능」 창).
+    // iOS 에는 Direct3D 장치 분실이 없으므로 「받은 Action 을 그대로 실행」만 남긴다.
+    // 이미 안내 창 몸통으로 바뀐 patched 폴더도 다시 고쳐진다.
+    static bool FixDeviceLossGuard(ModuleDefinition module, Action<string> log)
+    {
+        MethodDefinition guard = module.GetType("DuelDx.DeviceLoss")?.Methods
+            .FirstOrDefault(m => m.Name == "Guard" && m.HasBody && m.Parameters.Count == 1
+                                 && m.Parameters[0].ParameterType.FullName == "System.Action");
+        if (guard == null) return false;
+
+        MethodBody body = guard.Body;
+        if (body.Instructions.Count == 3 && body.Instructions[1].Operand is MethodReference done && done.Name == "Invoke")
+            return false;   // 이미 고쳐짐
+
+        var invoke = new MethodReference("Invoke", module.TypeSystem.Void, guard.Parameters[0].ParameterType) { HasThis = true };
+        body.Instructions.Clear();
+        body.ExceptionHandlers.Clear();
+        body.Variables.Clear();
+        ILProcessor il = body.GetILProcessor();
+        il.Emit(OpCodes.Ldarg_1);
+        il.Emit(OpCodes.Callvirt, invoke);
+        il.Emit(OpCodes.Ret);
+        log("unsupported hook: DeviceLoss.Guard -> run action directly");
+        return true;
     }
 
     // ---- 없는 형식 찾기 ------------------------------------------------------------------------
