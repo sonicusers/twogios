@@ -34,6 +34,10 @@ internal static class UnsupportedFeatureHook
             // 매 프레임 그리기를 감싸는 DeviceLoss.Guard 는 안내 창으로 막으면 안 된다 (먼저 처리)
             bool guardFixed = FixDeviceLossGuard(module, log);
 
+            // WogShim 에 없는 D3D 컨텍스트 정리 호출 (GameWindow.ReleaseDevice)
+            bool releaseFixed = RemoveMissingContextCalls(module, log);
+            guardFixed |= releaseFixed;
+
             HashSet<string> missing = FindMissingTypes(module, log);
             if (missing.Count == 0)
             {
@@ -118,6 +122,34 @@ internal static class UnsupportedFeatureHook
         il.Emit(OpCodes.Ret);
         log("unsupported hook: DeviceLoss.Guard -> run action directly");
         return true;
+    }
+
+    // ---- ID3D11DeviceContext.ClearState / Flush ------------------------------------------------
+
+    // v1.1.36 의 GameWindow.ReleaseDevice 가 부르는 ClearState()/Flush() 는 WogShim 에 없어서
+    // MissingMethodException 이 난다. 둘 다 인자·반환값이 없으므로 호출만 pop(컨텍스트 버리기)으로
+    // 바꾼다. 명령 객체를 그대로 써서 분기 대상은 깨지지 않는다. 여러 번 실행해도 안전하다.
+    static bool RemoveMissingContextCalls(ModuleDefinition module, Action<string> log)
+    {
+        bool changed = false;
+        foreach (MethodDefinition method in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody))
+        {
+            foreach (Instruction ins in method.Body.Instructions)
+            {
+                if ((ins.OpCode == OpCodes.Call || ins.OpCode == OpCodes.Callvirt)
+                    && ins.Operand is MethodReference called
+                    && called.DeclaringType.FullName == "Vortice.Direct3D11.ID3D11DeviceContext"
+                    && (called.Name == "ClearState" || called.Name == "Flush")
+                    && called.Parameters.Count == 0)
+                {
+                    ins.OpCode = OpCodes.Pop;
+                    ins.Operand = null;
+                    changed = true;
+                    log($"unsupported hook: removed {called.Name} in {method.DeclaringType.Name}::{method.Name}");
+                }
+            }
+        }
+        return changed;
     }
 
     // ---- 없는 형식 찾기 ------------------------------------------------------------------------
