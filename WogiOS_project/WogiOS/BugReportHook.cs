@@ -17,7 +17,7 @@ namespace WogiOS;
 // 2) DuelDx.BugReport.Open() (타이틀 「버그 리포트」 단추 · 시스템 메뉴 · F12 가 모두 여기로 온다)
 //      -> 원래의 WinForms 창 대신 앱 본체의 iOS 창(WogiOS.BugReportBridge.Ask)을 띄우고,
 //         쓴 글은 게임의 Submit() 으로 그대로 보낸다.
-//         ( var ctx = Context(); BugReportBridge.AddDevice(ctx); string text = BugReportBridge.Ask(Summary(ctx)); if (text != null) Submit(text, ctx); )
+//         ( var ctx = Context(); BugReportBridge.AddDevice(ctx); string text = BugReportBridge.Ask(Summary(ctx)); if (text != null) Submit(text, ctx[, null]); )
 //         게임에서 Context / Summary / Submit 을 못 찾으면(게임 판이 바뀐 경우) 예전처럼 안내 문구(토스트)만 띄운다.
 //
 // 여러 번 실행해도 안전하다(이미 바뀌어 있으면 아무것도 하지 않는다).
@@ -101,7 +101,8 @@ internal static class BugReportHook
 
         MethodDefinition context = br.Methods.FirstOrDefault(m => m.Name == "Context" && !m.IsStatic && m.Parameters.Count == 0 && m.HasBody);
         MethodDefinition summary = br.Methods.FirstOrDefault(m => m.Name == "Summary" && m.IsStatic && m.Parameters.Count == 1 && m.HasBody);
-        MethodDefinition submit = br.Methods.FirstOrDefault(m => m.Name == "Submit" && !m.IsStatic && m.Parameters.Count == 2
+        MethodDefinition submit = br.Methods.FirstOrDefault(m => m.Name == "Submit" && !m.IsStatic
+            && (m.Parameters.Count == 2 || (m.Parameters.Count == 3 && m.Parameters[2].ParameterType.FullName == "System.Byte[]"))
             && m.Parameters[0].ParameterType.FullName == "System.String" && m.HasBody);
 
         if (context != null && summary != null && submit != null)
@@ -139,7 +140,8 @@ internal static class BugReportHook
             il.Emit(OpCodes.Call, ask); il.Emit(OpCodes.Stloc, textVar);                                  // text = BugReportBridge.Ask(...)
             il.Emit(OpCodes.Ldloc, textVar); il.Emit(OpCodes.Brfalse, end);                               // 취소했으면 끝
             il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldloc, textVar); il.Emit(OpCodes.Ldloc, ctxVar);
-            il.Emit(OpCodes.Call, submit);                                                                // Submit(text, ctx)
+            if (submit.Parameters.Count == 3) il.Emit(OpCodes.Ldnull);                                    // v1.1.35~ 의 스크린샷 인자(iOS 는 없음)
+            il.Emit(OpCodes.Call, submit);                                                                // Submit(text, ctx[, null])
             il.Append(end);
             log("bugreport hook: BugReport.Open -> iOS dialog");
             return true;
