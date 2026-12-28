@@ -202,6 +202,8 @@ internal static class GameRunner
         NotesHook.Apply(Path.Combine(patched, "WarOfGenesis.dll"), Host.Log);
         // 대화 장면 글씨만 키운다 (메뉴 · 저장 목록 글씨는 그대로) — TalkTextScaleHook.Factor 로 배율 조절
         TalkTextScaleHook.Apply(Path.Combine(patched, "WarOfGenesis.dll"), Host.Log);
+        // 대화창이 한 줄 올라갈 때 멈추는 시간을 1.6초 → 0.4초로
+        TalkScrollSpeedHook.Apply(Path.Combine(patched, "WarOfGenesis.dll"), Host.Log);
         // 설정 > 화면 > 글꼴 단추를 파일 앱에서 ttf · otf 를 불러오는 iOS 창으로 바꾼다 (아래 UnsupportedFeatureHook 보다 먼저)
         FontPickHook.Apply(Path.Combine(patched, "WarOfGenesis.dll"), Host.Log);
         // WogShim 에 형식은 있는데 멤버 하나가 빠져서 시작하자마자 죽는 경우(v1.1.43: new StringFormat(StringFormat))를 대체 호출로 메운다
