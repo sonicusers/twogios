@@ -204,6 +204,8 @@ internal static class GameRunner
         TalkTextScaleHook.Apply(Path.Combine(patched, "WarOfGenesis.dll"), Host.Log);
         // 설정 > 화면 > 글꼴 단추를 파일 앱에서 ttf · otf 를 불러오는 iOS 창으로 바꾼다 (아래 UnsupportedFeatureHook 보다 먼저)
         FontPickHook.Apply(Path.Combine(patched, "WarOfGenesis.dll"), Host.Log);
+        // WogShim 에 형식은 있는데 멤버 하나가 빠져서 시작하자마자 죽는 경우(v1.1.43: new StringFormat(StringFormat))를 대체 호출로 메운다
+        ShimCompatHook.Apply(Path.Combine(patched, "WarOfGenesis.dll"), Host.Log);
         // WogShim 에 없는 Windows 전용 창(설정 > 글꼴 고르기의 ListBox 등)을 누르면 게임이 죽던 문제 —
         // 그 메서드를 「iOS 에서는 이 기능을 지원하지 않습니다」 안내 창으로 바꾼다
         UnsupportedFeatureHook.Apply(Path.Combine(patched, "WarOfGenesis.dll"), Host.Log);
