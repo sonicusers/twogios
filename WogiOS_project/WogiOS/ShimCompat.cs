@@ -29,6 +29,27 @@ public static class ShimCompat
         copy.FormatFlags = src.FormatFlags;
         return copy;
     }
+
+    // Process.Start(ProcessStartInfo) 의 대체. iOS 앱은 다른 프로세스를 켤 수 없어
+    // PlatformNotSupportedException 이 난다 (v1.1.44: 파트2 폴더를 이은 뒤 「게임을 다시 켭니다」).
+    //  - 자기 자신 다시 켜기: 아무것도 하지 않고 돌아간다. 게임이 이어서 스스로 끝나고 앱도 종료된다.
+    //  - 웹 주소: 사파리로 연다.
+    //  - 그 밖(탐색기 · 편집기 등): 게임이 이미 잡고 있는 Win32Exception 을 던져 「못 열었습니다」 안내로 보낸다.
+    public static System.Diagnostics.Process StartProcess(System.Diagnostics.ProcessStartInfo info)
+    {
+        string file = info.FileName;
+        if (file == Environment.ProcessPath) return null;
+
+        if (file.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || file.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            UIKit.UIApplication.SharedApplication.InvokeOnMainThread(() =>
+                UIKit.UIApplication.SharedApplication.OpenUrl(
+                    Foundation.NSUrl.FromString(file), new UIKit.UIApplicationOpenUrlOptions(), null));
+            return null;
+        }
+
+        throw new System.ComponentModel.Win32Exception("iOS 에서는 열 수 없습니다");
+    }
 }
 
 internal static class ShimCompatHook
@@ -92,7 +113,39 @@ internal static class ShimCompatHook
                 }
             }
 
-            if (replaced > 0)
+            // Process.Start(ProcessStartInfo) → ShimCompat.StartProcess, 재시작 안내 문구도 iOS 에 맞게
+            int redirected = 0;
+            foreach (MethodDefinition m in module.GetTypes().SelectMany(t => t.Methods).Where(x => x.HasBody))
+            {
+                foreach (Instruction ins in m.Body.Instructions)
+                {
+                    if (m.Name == "ConnectPart2" && ins.OpCode == OpCodes.Ldstr && ins.Operand is string text
+                        && text.Contains("게임을 다시 켭니다"))
+                    {
+                        ins.Operand = "\n\n확인을 누르면 앱이 종료됩니다. 앱을 다시 열어 주세요.";
+                        redirected++;
+                        continue;
+                    }
+
+                    if (ins.OpCode != OpCodes.Call || !(ins.Operand is MethodReference start)) continue;
+                    if (start.Name != "Start" || start.DeclaringType.FullName != "System.Diagnostics.Process") continue;
+                    if (start.Parameters.Count != 1 || start.Parameters[0].ParameterType.FullName != "System.Diagnostics.ProcessStartInfo") continue;
+
+                    if (hostRef == null)
+                    {
+                        hostRef = new AssemblyNameReference(self.Name, self.Version);
+                        module.AssemblyReferences.Add(hostRef);
+                        compatType = new TypeReference("WogiOS", "ShimCompat", module, hostRef);
+                    }
+                    var helper = new MethodReference("StartProcess", start.ReturnType, compatType) { HasThis = false };
+                    helper.Parameters.Add(new ParameterDefinition(start.Parameters[0].ParameterType));
+                    ins.Operand = helper;
+                    redirected++;
+                }
+            }
+            if (redirected > 0) log("shim compat hook: process start / restart text patched (" + redirected + ")");
+
+            if (replaced > 0 || redirected > 0)
             {
                 asm.Write();
                 log("shim compat hook: applied (" + replaced + " call sites: " + string.Join(", ", helpers.Keys) + ")");
