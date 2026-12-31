@@ -359,6 +359,20 @@ internal static class GameRunner
                 catch (Exception ex) { Host.Log("restore failed: " + ex.Message); }
             }
         }
+
+        // 「현재 최신 버전 받기」로 최신을 받았다면 예전에 걸어 둔 버전 고정(version.pin)을 푼다.
+        // 안 풀면 다음 실행 때 ApplyPin 이 보관해 둔 옛 버전으로 되돌리고 같은 안내 창이 또 뜬다.
+        // (이전 버전을 골라 받은 경우(tag != null)는 FetchRelease 가 그 버전으로 새로 고정한다.
+        //  받기에 실패해 원래 버전으로 돌아왔으면 고정도 그대로 둔다.)
+        if (tag == null)
+        {
+            string now = ReleaseFetcher.InstalledVersion(releaseDir);
+            if (now != null && now != cur && ReleaseFetcher.PinnedVersion(releaseDir) != null)
+            {
+                ReleaseFetcher.Pin(releaseDir, null);
+                Host.Log("최신 버전 v" + now + " 을 받았으므로 버전 고정을 풉니다");
+            }
+        }
     }
 
     // tag != null 이면 "이전 버전 받기": 그 태그의 릴리스를 받고, 성공하면 그 버전으로 고정한다(자동 업데이트 꺼짐)
